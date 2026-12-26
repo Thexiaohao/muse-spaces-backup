@@ -320,7 +320,90 @@ function Chevron({ open, size = 16, faint = false }: { open: boolean; size?: num
   );
 }
 
+/**
+ * 桌面离散滚轮平滑：滚轮一格原本一步瞬移，这里把目标位置累加起来，
+ * 用 rAF + 指数缓动（时间常数约 110ms，60fps 下每帧追赶约 14%）平滑追赶，
+ * 连续滚动目标叠加，松手后自然收尾。只劫持离散滚轮格：
+ * 触控板像素级小步进（deltaMode=0 且 |deltaY|<40）、触摸、键盘、拖滚动条
+ * 全部原生；内层可滚区域（文本框、下拉等）里的滚轮也放行原生。
+ * prefers-reduced-motion 时完全不启用。
+ */
+function useSmoothWheel() {
+  useEffect(() => {
+    const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]")
+      ?? (document.scrollingElement as HTMLElement | null);
+    if (!scroller) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let target = scroller.scrollTop;
+    let lastSet = scroller.scrollTop;
+    let raf = 0;
+    let lastTime = 0;
+
+    const maxScroll = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const stop = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      target = scroller.scrollTop;
+      lastSet = target;
+    };
+    const step = (now: number) => {
+      const dt = Math.min(64, Math.max(1, now - lastTime));
+      lastTime = now;
+      // 用户拖了滚动条/键盘改了位置：当前位置与上次设定对不上就交还原生。
+      if (Math.abs(scroller.scrollTop - lastSet) > 2) { stop(); return; }
+      target = Math.min(maxScroll(), Math.max(0, target));
+      const diff = target - scroller.scrollTop;
+      if (Math.abs(diff) < 0.5) {
+        scroller.scrollTop = target;
+        lastSet = target;
+        raf = 0;
+        return;
+      }
+      const next = scroller.scrollTop + diff * (1 - Math.exp(-dt / 110));
+      scroller.scrollTop = next;
+      lastSet = scroller.scrollTop;
+      raf = requestAnimationFrame(step);
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (reduced.matches || e.ctrlKey || e.defaultPrevented) return;
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const discrete = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 40;
+      if (!discrete) return; // 触控板小步进：原生
+      // 事件落在内层可滚元素里（文本框等）：原生，不劫持。
+      let el = e.target instanceof HTMLElement ? e.target : null;
+      while (el && el !== scroller) {
+        const oy = getComputedStyle(el).overflowY;
+        if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight + 1) return;
+        el = el.parentElement;
+      }
+      e.preventDefault();
+      const delta = e.deltaMode === 1 ? e.deltaY * 40
+        : e.deltaMode === 2 ? e.deltaY * scroller.clientHeight * 0.9
+        : e.deltaY;
+      if (!raf) { target = scroller.scrollTop; lastSet = target; }
+      target = Math.min(maxScroll(), Math.max(0, target + delta));
+      if (!raf) {
+        lastTime = performance.now();
+        raf = requestAnimationFrame(step);
+      }
+    };
+    const onInterrupt = () => { if (raf) stop(); };
+    scroller.addEventListener("wheel", onWheel, { passive: false });
+    scroller.addEventListener("touchstart", onInterrupt, { passive: true });
+    scroller.addEventListener("pointerdown", onInterrupt);
+    window.addEventListener("keydown", onInterrupt);
+    return () => {
+      scroller.removeEventListener("wheel", onWheel);
+      scroller.removeEventListener("touchstart", onInterrupt);
+      scroller.removeEventListener("pointerdown", onInterrupt);
+      window.removeEventListener("keydown", onInterrupt);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+}
+
 export function App() {
+  useSmoothWheel();
   const queryClient = useQueryClient();
   const dealsQuery = useQuery({
     queryKey: ["deals"],
