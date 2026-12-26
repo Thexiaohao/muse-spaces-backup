@@ -60,18 +60,38 @@ export const sideRequests = sqliteTable("side_requests", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-/** 临时查重库：条目删掉/清理掉后指纹还留 90 天，巡查再报同一条不会复活。
- *  fingerprint 是规范化后的链接或标题；dealId 为空表示条目已不在看板上。 */
+/** 查重库：条目删掉/清理掉后指纹还留 90 天，巡查再报同一条不会复活。
+ *  fingerprint 是规范化后的链接、标题或语义指纹（产品+档位+福利形态）；
+ *  dealId 为空表示条目已不在看板上。已领取/已放弃是终局：其指纹 permanent，
+ *  不受 90 天限制，terminalStatus 记是哪种终局，换来源换标题写法也拦得住。 */
 export const seenFingerprints = sqliteTable("seen_fingerprints", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   fingerprint: text("fingerprint").notNull().unique(),
-  kind: text("kind", { enum: ["link", "title"] }).notNull().default("title"),
+  kind: text("kind", { enum: ["link", "title", "semantic"] }).notNull().default("title"),
   dealId: integer("deal_id"),
   title: text("title").notNull().default(""),
   category: text("category").notNull().default(""),
+  permanent: integer("permanent", { mode: "boolean" }).notNull().default(false),
+  terminalStatus: text("terminal_status", { enum: ["claimed", "abandoned", ""] }).notNull().default(""),
   hits: integer("hits").notNull().default(1),
   firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+/** 推荐反馈：用户点「减少推荐」(less) /「多推荐」(more) 的记录，一条至多一条，
+ *  重复点同方向取消、点反方向切换。category/keywords/title 存快照，
+ *  条目日后删掉偏好也还在，巡查读 getFeedbackPreferences 据此少报/多报同类。
+ *  less 只隐藏该条目本身，不是已放弃终局，不写语义指纹拦截同产品不同福利。 */
+export const feedback = sqliteTable("feedback", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  dealId: integer("deal_id").notNull().unique(),
+  direction: text("direction", { enum: ["less", "more"] }).notNull(),
+  category: text("category").notNull().default(""),
+  /** 产品关键词，逗号分隔（如 chatgpt,codex）。 */
+  keywords: text("keywords").notNull().default(""),
+  title: text("title").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
 export const settings = sqliteTable("settings", {

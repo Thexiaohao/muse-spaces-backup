@@ -239,15 +239,7 @@ const EMPTY_FORM: FormState = {
   verified: false, verifyState: "pending", researchStatus: "none", researchConclusion: "",
   threshold: "", deadline: "", link: "", officialLink: "", source: "", benefit: "", note: "",
 };
-function formFromDeal(d: Deal): FormState {
-  return {
-    title: d.title, summary: d.summary, body: d.body, comments: d.comments, category: d.category, grade: d.grade,
-    status: d.status, verified: d.verified, verifyState: d.verifyState,
-    researchStatus: d.researchStatus, researchConclusion: d.researchConclusion,
-    threshold: d.threshold, deadline: d.deadline ?? "", link: d.link,
-    officialLink: d.officialLink, source: d.source, benefit: d.benefit, note: d.note,
-  };
-}
+type Feedback = "less" | "more";
 
 const iconBtn = "pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]";
 /** 六胶囊定版：三排两列、等宽等高 36px、全圆角、字 13px。 */
@@ -422,10 +414,8 @@ export function App() {
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [formOpen, setFormOpen] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [formError, setFormError] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [toast, setToast] = useState<{ msg: string; key: number } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -434,6 +424,10 @@ export function App() {
   const autoCleanup = dealsQuery.data?.autoCleanup ?? false;
   const pendingSet = useMemo(
     () => new Set((dealsQuery.data?.pendingRequests ?? []).map((r) => `${r.dealId}:${r.kind}`)),
+    [dealsQuery.data],
+  );
+  const feedbackMap = useMemo(
+    () => new Map((dealsQuery.data?.feedbacks ?? []).map((f) => [f.dealId, f.direction])),
     [dealsQuery.data],
   );
   const sideNotices = dealsQuery.data?.sideNotices ?? [];
@@ -450,13 +444,10 @@ export function App() {
   const fail = (e: unknown) => showToast(e instanceof Error ? e.message : "操作失败，请重试");
 
   const save = useMutation({
-    mutationFn: async (p: { id: number | null; v: FormState }) => {
-      const body = { ...p.v, deadline: p.v.deadline || null };
-      return p.id == null ? await api.addDeal(body) : await api.updateDeal({ id: p.id, ...body });
-    },
-    onSuccess: (_d, p) => {
-      setFormOpen(false); setEditingId(null); setForm(EMPTY_FORM); setFormError("");
-      showToast(p.id == null ? "已记到看板" : "已保存");
+    mutationFn: (v: FormState) => api.addDeal({ ...v, deadline: v.deadline || null }),
+    onSuccess: () => {
+      setFormOpen(false); setForm(EMPTY_FORM); setFormError("");
+      showToast("已记到看板");
     },
     onError: (e) => setFormError(e instanceof Error ? e.message : "保存失败，请重试。"),
     onSettled: invalidate,
@@ -465,9 +456,14 @@ export function App() {
     mutationFn: (a: { id: number; status: Status }) => api.setStatus(a),
     onError: fail, onSettled: invalidate,
   });
-  const remove = useMutation({
-    mutationFn: (id: number) => api.deleteDeal({ id }),
-    onSuccess: () => { setConfirmDeleteId(null); showToast("已删除"); },
+  const feedback = useMutation({
+    mutationFn: (a: { dealId: number; direction: Feedback }) => api.setFeedback(a),
+    onSuccess: (r) => showToast(
+      r.direction === "less" ? "已减少推荐，巡查会少报这类（全部里可取消）"
+        : r.direction === "more" ? "已多推荐，巡查会多留意这类"
+        : "已取消反馈",
+      3000,
+    ),
     onError: fail, onSettled: invalidate,
   });
   const cleanup = useMutation({
@@ -538,6 +534,11 @@ export function App() {
   }
 
   const matchesStatus = (d: Deal, key: StatusFilter): boolean => {
+    // 减少推荐：只隐藏这一条本身（待处理类筛选里不出现），不是已放弃；
+    // 「全部」和已领取/已放弃筛选里还在，能再点一次取消。排序不变，不连坐整类。
+    if (feedbackMap.get(d.id) === "less"
+      && (key === "todo" || key === "claimable" || key === "pending"
+        || key === "today" || key === "expiring")) return false;
     switch (key) {
       case "all": return true;
       case "todo": return d.status === "pending" || d.status === "claimable";
@@ -584,7 +585,7 @@ export function App() {
     }
     return filtered;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deals, statusFilter, categoryFilter, gradeFilter, sortKey, search]);
+  }, [deals, feedbackMap, statusFilter, categoryFilter, gradeFilter, sortKey, search]);
 
   // 最新排序时按天分组，杂乱的长列表有个落点。
   const groups = useMemo(() => {
@@ -616,7 +617,7 @@ export function App() {
   }, []);
   const { mutate: requestSideMutate } = requestSide;
   const { mutate: setStatusMutate } = setStatus;
-  const { mutate: removeMutate } = remove;
+  const { mutate: feedbackMutate } = feedback;
   const cardRequest = useCallback(
     (dealId: number, kind: "research" | "chat") => requestSideMutate({ dealId, kind }),
     [requestSideMutate],
@@ -625,21 +626,18 @@ export function App() {
     (id: number, status: Status) => setStatusMutate({ id, status }),
     [setStatusMutate],
   );
-  const cardAskDelete = useCallback((id: number) => setConfirmDeleteId(id), []);
-  const cardCancelDelete = useCallback(() => setConfirmDeleteId(null), []);
-  const cardDelete = useCallback((id: number) => removeMutate(id), [removeMutate]);
+  const cardFeedback = useCallback(
+    (dealId: number, direction: Feedback) => feedbackMutate({ dealId, direction }),
+    [feedbackMutate],
+  );
   const allExpanded = visible.length > 0 && expandedVisible === visible.length;
 
-  function openAdd() { setEditingId(null); setForm(EMPTY_FORM); setFormError(""); setFormOpen(true); }
-  const openEdit = useCallback((d: Deal) => {
-    setEditingId(d.id); setForm(formFromDeal(d)); setFormError(""); setFormOpen(true);
-    requestAnimationFrame(() => formRef.current?.scrollIntoView({ block: "start" }));
-  }, []);
+  function openAdd() { setForm(EMPTY_FORM); setFormError(""); setFormOpen(true); }
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!form.title.trim()) { setFormError("先写个标题，不然之后认不出来是哪条。"); return; }
     if (form.grade === "S" && !form.verified) { setFormError("未核实不能标 S 级，先核实再定级。"); return; }
-    save.mutate({ id: editingId, v: form });
+    save.mutate(form);
   }
 
   /** 复制成功由按钮自己短暂变「已复制 ✓」，这里只报失败。 */
@@ -882,10 +880,10 @@ export function App() {
         </div>
 
         {formOpen && (
-          <form ref={formRef} onSubmit={submit} aria-label={editingId == null ? "添加情报" : "编辑情报"}
+          <form ref={formRef} onSubmit={submit} aria-label="添加情报"
             className="panel-in mt-4 space-y-3 rounded-[24px] border border-[var(--border)] bg-[var(--surface)] p-4"
             style={{ boxShadow: "var(--card-shadow)" }}>
-            <h2 className="text-lg font-semibold">{editingId == null ? "加一条情报" : "编辑这条"}</h2>
+            <h2 className="text-lg font-semibold">加一条情报</h2>
             <div>
               <label htmlFor="f-title" className={labelClass}>标题 *</label>
               <input id="f-title" value={form.title} {...FIELDS.addDeal.title}
@@ -1021,7 +1019,7 @@ export function App() {
             <div className="flex gap-2">
               <button type="submit" disabled={save.isPending}
                 className="pressable min-h-11 flex-1 rounded-full bg-[var(--primary-bg)] font-semibold text-[var(--primary-text)] disabled:opacity-60">
-                {save.isPending ? "保存中…" : editingId == null ? "记到看板" : "保存修改"}
+                {save.isPending ? "保存中…" : "记到看板"}
               </button>
               <button type="button" onClick={() => setFormOpen(false)}
                 className="pressable min-h-11 rounded-full border border-[var(--border)] px-5 text-[var(--dim)]">取消</button>
@@ -1077,12 +1075,8 @@ export function App() {
                     onRequest={cardRequest}
                     onSetStatus={cardSetStatus}
                     onCopy={copyLink}
-                    onEdit={openEdit}
-                    confirmDelete={confirmDeleteId === deal.id}
-                    onAskDelete={cardAskDelete}
-                    onCancelDelete={cardCancelDelete}
-                    onDelete={cardDelete}
-                    deleting={confirmDeleteId === deal.id && remove.isPending}
+                    feedback={feedbackMap.get(deal.id) ?? null}
+                    onFeedback={cardFeedback}
                   />
                 ))}
               </ul>
@@ -1103,6 +1097,19 @@ export function App() {
   );
 }
 
+/** 点赞/点踩线条图标（与现有图标同风格的 inline SVG）：点踩是点赞上下翻转，
+ *  选中时填充。只用图标不用文字，说明走 aria-label/title。 */
+function ThumbIcon({ down = false, filled = false }: { down?: boolean; filled?: boolean }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"
+      fill={filled ? "currentColor" : "none"}
+      style={down ? { transform: "rotate(180deg)" } : undefined}>
+      <path d="M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"
+        stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 const DealCard = memo(function DealCard(props: {
   deal: Deal;
   open: boolean;
@@ -1114,12 +1121,8 @@ const DealCard = memo(function DealCard(props: {
   onRequest: (dealId: number, kind: "research" | "chat") => void;
   onSetStatus: (id: number, status: Status) => void;
   onCopy: (url: string) => Promise<boolean>;
-  onEdit: (deal: Deal) => void;
-  confirmDelete: boolean;
-  onAskDelete: (id: number) => void;
-  onCancelDelete: () => void;
-  onDelete: (id: number) => void;
-  deleting: boolean;
+  feedback: Feedback | null;
+  onFeedback: (dealId: number, direction: Feedback) => void;
 }) {
   const { deal, open } = props;
   // 展开内容只在打开/收起动画期间挂载，收起后卸载，列表保持轻。
@@ -1375,34 +1378,32 @@ const DealCard = memo(function DealCard(props: {
                     官网跳转
                   </a>
                 )}
-                <span className="no-select ml-auto flex shrink-0 items-center gap-4">
-                  {props.confirmDelete ? (
-                    <>
-                      <button type="button" disabled={props.deleting}
-                        aria-label={`确认删除「${deal.title}」`}
-                        onClick={() => props.onDelete(deal.id)}
-                        className="min-h-0 text-[12px] font-semibold" style={{ color: "var(--urgent)" }}>
-                        确认删除
-                      </button>
-                      <button type="button" onClick={props.onCancelDelete}
-                        className="min-h-0 text-[12px] text-[var(--dim)]">
-                        不删了
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button type="button" onClick={() => props.onEdit(deal)}
-                        aria-label={`编辑「${deal.title}」`}
-                        className="min-h-0 text-[12px] text-[var(--dim)]">
-                        编辑
-                      </button>
-                      <button type="button" onClick={() => props.onAskDelete(deal.id)}
-                        aria-label={`删除「${deal.title}」`}
-                        className="min-h-0 text-[12px] text-[var(--dim)]">
-                        删除
-                      </button>
-                    </>
-                  )}
+                {/* 原编辑/删除槽位换成反馈图标键：点踩=减少推荐（这条从待处理隐藏，
+                    巡查少报这类），点赞=多推荐。再点同方向取消，点反方向切换。
+                    只用图标不用文字，说明走 aria-label/title。 */}
+                <span className="no-select ml-auto flex shrink-0 items-center gap-1">
+                  <button type="button"
+                    aria-pressed={props.feedback === "less"}
+                    aria-label={props.feedback === "less"
+                      ? `取消对「${deal.title}」的减少推荐`
+                      : `减少推荐「${deal.title}」这类`}
+                    title="减少推荐"
+                    onClick={() => props.onFeedback(deal.id, "less")}
+                    className="pressable flex h-7 w-7 min-h-0 items-center justify-center rounded-full"
+                    style={{ color: props.feedback === "less" ? "var(--tag-red)" : "var(--dim)" }}>
+                    <ThumbIcon down filled={props.feedback === "less"} />
+                  </button>
+                  <button type="button"
+                    aria-pressed={props.feedback === "more"}
+                    aria-label={props.feedback === "more"
+                      ? `取消对「${deal.title}」的多推荐`
+                      : `多推荐「${deal.title}」这类`}
+                    title="多推荐"
+                    onClick={() => props.onFeedback(deal.id, "more")}
+                    className="pressable flex h-7 w-7 min-h-0 items-center justify-center rounded-full"
+                    style={{ color: props.feedback === "more" ? "var(--tag-green)" : "var(--dim)" }}>
+                    <ThumbIcon filled={props.feedback === "more"} />
+                  </button>
                 </span>
               </div>
 

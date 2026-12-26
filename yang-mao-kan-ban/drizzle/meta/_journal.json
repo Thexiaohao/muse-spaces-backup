@@ -57,6 +57,20 @@
       "when": 1798195197748,
       "tag": "0008_dedup_seen_fingerprints_and_side_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798292484849,
+      "tag": "0009_terminal_semantic_fingerprints",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798292700016,
+      "tag": "0010_add_feedback_table",
+      "breakpoints": true
     }
   ]
 }
