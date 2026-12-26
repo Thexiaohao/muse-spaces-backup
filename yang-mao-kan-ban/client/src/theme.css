@@ -133,6 +133,10 @@
 }
 
 @layer base {
+  html {
+    /* 滚到底不把滚动链传给外层页面，桌面滚轮不跟外壳抢。 */
+    overscroll-behavior-y: contain;
+  }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
       "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
@@ -174,11 +178,22 @@
   -webkit-touch-callout: none;
 }
 
-/* 毛玻璃：只用在浮层（提醒、筛选面板），卡片保持实色保流畅。 */
+/* 毛玻璃：只用在真正浮在卡片上的提醒气泡。筛选面板在流内、背后只有底色，
+   用实色面（与毛玻璃叠底色的结果几乎一致），滚动时不再整块重绘模糊。 */
 .glass {
   background: var(--glass);
   -webkit-backdrop-filter: blur(20px) saturate(1.6);
   backdrop-filter: blur(20px) saturate(1.6);
+}
+.panel-solid {
+  background: var(--surface);
+}
+
+/* 长列表滚动隔离：屏外卡片跳过布局与绘制，滚轮只画看得见的几张；
+   auto 让浏览器记住每张卡的真实高度（含展开后），滚动条不跳。 */
+.deal-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 124px;
 }
 
 /* 展开/收起：高度走 grid 行，内容只动 opacity/transform，低端机也不卡。 */

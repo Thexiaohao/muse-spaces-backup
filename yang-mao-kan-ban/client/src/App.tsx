@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -359,11 +359,11 @@ export function App() {
     [sideNotices],
   );
 
-  function showToast(msg: string, ms = 2200) {
+  const showToast = useCallback((msg: string, ms = 2200) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToast({ msg, key: Date.now() });
     toastTimer.current = setTimeout(() => setToast(null), ms);
-  }
+  }, []);
   const fail = (e: unknown) => showToast(e instanceof Error ? e.message : "操作失败，请重试");
 
   const save = useMutation({
@@ -522,20 +522,36 @@ export function App() {
   }, [visible, sortKey]);
 
   const expandedVisible = visible.filter((d) => expanded.has(d.id)).length;
-  function toggleExpand(id: number) {
+  // 卡片回调全部稳定引用 + DealCard memo：展开一张、打字搜索时
+  // 不再整列卡片跟着重渲染，长列表滚动和点按都不顿。
+  const toggleExpand = useCallback((id: number) => {
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
-  }
+  }, []);
+  const { mutate: requestSideMutate } = requestSide;
+  const { mutate: setStatusMutate } = setStatus;
+  const { mutate: removeMutate } = remove;
+  const cardRequest = useCallback(
+    (dealId: number, kind: "research" | "chat") => requestSideMutate({ dealId, kind }),
+    [requestSideMutate],
+  );
+  const cardSetStatus = useCallback(
+    (id: number, status: Status) => setStatusMutate({ id, status }),
+    [setStatusMutate],
+  );
+  const cardAskDelete = useCallback((id: number) => setConfirmDeleteId(id), []);
+  const cardCancelDelete = useCallback(() => setConfirmDeleteId(null), []);
+  const cardDelete = useCallback((id: number) => removeMutate(id), [removeMutate]);
   const allExpanded = visible.length > 0 && expandedVisible === visible.length;
 
   function openAdd() { setEditingId(null); setForm(EMPTY_FORM); setFormError(""); setFormOpen(true); }
-  function openEdit(d: Deal) {
+  const openEdit = useCallback((d: Deal) => {
     setEditingId(d.id); setForm(formFromDeal(d)); setFormError(""); setFormOpen(true);
     requestAnimationFrame(() => formRef.current?.scrollIntoView({ block: "start" }));
-  }
+  }, []);
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!form.title.trim()) { setFormError("先写个标题，不然之后认不出来是哪条。"); return; }
@@ -544,7 +560,7 @@ export function App() {
   }
 
   /** 复制成功由按钮自己短暂变「已复制 ✓」，这里只报失败。 */
-  async function copyLink(url: string): Promise<boolean> {
+  const copyLink = useCallback(async (url: string): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(url);
       return true;
@@ -561,7 +577,7 @@ export function App() {
       if (!ok) showToast("复制失败，长按链接手动复制");
       return ok;
     }
-  }
+  }, [showToast]);
 
   const inputClass = "w-full min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-base text-[var(--text)] outline-none focus:border-[var(--accent)]";
   const labelClass = "block pb-1 text-sm font-medium text-[var(--text)]";
@@ -712,7 +728,7 @@ export function App() {
         </div>
 
         {openPanel === "category" && (
-          <section aria-label="分类列表" className="panel-in glass no-select mt-2.5 rounded-[24px] border border-[var(--border)] p-2 shadow-lg">
+          <section aria-label="分类列表" className="panel-in panel-solid no-select mt-2.5 rounded-[24px] border border-[var(--border)] p-2 shadow-lg">
             <button type="button" aria-pressed={categoryFilter === "all"}
               onClick={() => { setCategoryFilter("all"); setOpenPanel(null); }}
               className={filterItem(categoryFilter === "all")}>
@@ -735,7 +751,7 @@ export function App() {
         )}
 
         {openPanel === "grade" && (
-          <section aria-label="等级列表" className="panel-in glass no-select mt-2.5 rounded-[24px] border border-[var(--border)] p-2 shadow-lg">
+          <section aria-label="等级列表" className="panel-in panel-solid no-select mt-2.5 rounded-[24px] border border-[var(--border)] p-2 shadow-lg">
             <div className="grid grid-cols-2 gap-1">
               {GRADE_FILTERS.map((g) => (
                 <button key={g.key} type="button" aria-pressed={gradeFilter === g.key}
@@ -750,7 +766,7 @@ export function App() {
         )}
 
         {openPanel === "sort" && (
-          <section aria-label="排序列表" className="panel-in glass no-select mt-2.5 rounded-[24px] border border-[var(--border)] p-2 shadow-lg">
+          <section aria-label="排序列表" className="panel-in panel-solid no-select mt-2.5 rounded-[24px] border border-[var(--border)] p-2 shadow-lg">
             <div className="grid grid-cols-3 gap-1">
               {SORTS.map((s) => (
                 <button key={s.key} type="button" aria-pressed={sortKey === s.key}
@@ -970,20 +986,20 @@ export function App() {
                     key={deal.id}
                     deal={deal}
                     open={expanded.has(deal.id)}
-                    onToggle={() => toggleExpand(deal.id)}
+                    onToggle={toggleExpand}
                     researchPending={pendingSet.has(`${deal.id}:research`)}
                     chatPending={pendingSet.has(`${deal.id}:chat`)}
                     researchDone={doneSet.has(`${deal.id}:research`)}
                     chatDone={doneSet.has(`${deal.id}:chat`)}
-                    onRequest={(kind) => requestSide.mutate({ dealId: deal.id, kind })}
-                    onSetStatus={(status) => setStatus.mutate({ id: deal.id, status })}
+                    onRequest={cardRequest}
+                    onSetStatus={cardSetStatus}
                     onCopy={copyLink}
-                    onEdit={() => openEdit(deal)}
+                    onEdit={openEdit}
                     confirmDelete={confirmDeleteId === deal.id}
-                    onAskDelete={() => setConfirmDeleteId(deal.id)}
-                    onCancelDelete={() => setConfirmDeleteId(null)}
-                    onDelete={() => remove.mutate(deal.id)}
-                    deleting={remove.isPending}
+                    onAskDelete={cardAskDelete}
+                    onCancelDelete={cardCancelDelete}
+                    onDelete={cardDelete}
+                    deleting={confirmDeleteId === deal.id && remove.isPending}
                   />
                 ))}
               </ul>
@@ -1004,22 +1020,22 @@ export function App() {
   );
 }
 
-function DealCard(props: {
+const DealCard = memo(function DealCard(props: {
   deal: Deal;
   open: boolean;
-  onToggle: () => void;
+  onToggle: (id: number) => void;
   researchPending: boolean;
   chatPending: boolean;
   researchDone: boolean;
   chatDone: boolean;
-  onRequest: (kind: "research" | "chat") => void;
-  onSetStatus: (status: Status) => void;
+  onRequest: (dealId: number, kind: "research" | "chat") => void;
+  onSetStatus: (id: number, status: Status) => void;
   onCopy: (url: string) => Promise<boolean>;
-  onEdit: () => void;
+  onEdit: (deal: Deal) => void;
   confirmDelete: boolean;
-  onAskDelete: () => void;
+  onAskDelete: (id: number) => void;
   onCancelDelete: () => void;
-  onDelete: () => void;
+  onDelete: (id: number) => void;
   deleting: boolean;
 }) {
   const { deal, open } = props;
@@ -1058,37 +1074,40 @@ function DealCard(props: {
         return next;
       });
     }, 3000));
-    props.onRequest(kind);
+    props.onRequest(deal.id, kind);
   }
   const researchLocked = props.researchPending || justClicked.has("research");
   const chatLocked = props.chatPending || justClicked.has("chat");
 
   const jumpUrl = deal.link || deal.officialLink;
   const jump = jumpLabel(deal);
-  const limited = /名额有限|限量|先到先得|额满|抢完/.test(
-    `${deal.threshold} ${deal.note} ${deal.summary}`,
-  );
   const urgent = isUrgent(deal.deadline)
     && (deal.status === "pending" || deal.status === "claimable");
-  const thresholdItems = deal.threshold
-    .split(/[；;\n]/).map((s) => cleanNote(s)).filter(Boolean);
-  const body = cleanNote(deal.body);
-  const commentItems = deal.comments
-    .split(/\n+/).map((line) => cleanNote(line.replace(/^[•·\-—]\s*/, ""))).filter(Boolean);
-  const note = cleanNote(deal.note);
-  const conclusion = cleanNote(deal.researchConclusion);
-  const risky = /风险|清算|封号|封禁|注意|坑|不确定|未核|过不了|退款|失效/.test(note);
+  // 展开区文本清洗只在展开时算，收起的卡片不白跑正则。
+  const limited = rendered && /名额有限|限量|先到先得|额满|抢完/.test(
+    `${deal.threshold} ${deal.note} ${deal.summary}`,
+  );
+  const thresholdItems = rendered
+    ? deal.threshold.split(/[；;\n]/).map((s) => cleanNote(s)).filter(Boolean)
+    : [];
+  const body = rendered ? cleanNote(deal.body) : "";
+  const commentItems = rendered
+    ? deal.comments.split(/\n+/).map((line) => cleanNote(line.replace(/^[•·\-—]\s*/, ""))).filter(Boolean)
+    : [];
+  const note = rendered ? cleanNote(deal.note) : "";
+  const conclusion = rendered ? cleanNote(deal.researchConclusion) : "";
+  const risky = rendered && /风险|清算|封号|封禁|注意|坑|不确定|未核|过不了|退款|失效/.test(note);
   const sectionLabel = "text-[11px] font-semibold text-[var(--dim)]";
 
   // 点卡片空白处展开/收起；点按钮、链接不触发。
   function cardClick(e: ReactMouseEvent) {
     if ((e.target as HTMLElement).closest("button,a,input,select,textarea,label")) return;
-    props.onToggle();
+    props.onToggle(deal.id);
   }
 
   return (
     <li onClick={cardClick}
-      className={`cursor-pointer rounded-[24px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 ${
+      className={`deal-card cursor-pointer rounded-[24px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 ${
         deal.status === "abandoned" || deal.status === "expired" ? "opacity-60" : ""
       }`}
       style={{ boxShadow: "var(--card-shadow)" }}>
@@ -1111,7 +1130,7 @@ function DealCard(props: {
             type="button"
             aria-expanded={open}
             aria-label={`${open ? "收起" : "展开"}「${deal.title}」`}
-            onClick={props.onToggle}
+            onClick={() => props.onToggle(deal.id)}
             className="block min-h-0 w-full text-left"
           >
             <h3 className="text-[15px] leading-[1.4] font-semibold tracking-[-0.01em] break-words [overflow-wrap:anywhere]">
@@ -1163,7 +1182,7 @@ function DealCard(props: {
           <button
             type="button" aria-expanded={open}
             aria-label={`${open ? "收起" : "展开"}「${deal.title}」的详情`}
-            onClick={props.onToggle}
+            onClick={() => props.onToggle(deal.id)}
             className="pressable flex h-6 w-6 min-h-0 shrink-0 items-center justify-center rounded-full"
           >
             <Chevron open={open} size={12} faint />
@@ -1278,7 +1297,7 @@ function DealCard(props: {
                     <>
                       <button type="button" disabled={props.deleting}
                         aria-label={`确认删除「${deal.title}」`}
-                        onClick={props.onDelete}
+                        onClick={() => props.onDelete(deal.id)}
                         className="min-h-0 text-[12px] font-semibold" style={{ color: "var(--urgent)" }}>
                         确认删除
                       </button>
@@ -1289,12 +1308,12 @@ function DealCard(props: {
                     </>
                   ) : (
                     <>
-                      <button type="button" onClick={props.onEdit}
+                      <button type="button" onClick={() => props.onEdit(deal)}
                         aria-label={`编辑「${deal.title}」`}
                         className="min-h-0 text-[12px] text-[var(--dim)]">
                         编辑
                       </button>
-                      <button type="button" onClick={props.onAskDelete}
+                      <button type="button" onClick={() => props.onAskDelete(deal.id)}
                         aria-label={`删除「${deal.title}」`}
                         className="min-h-0 text-[12px] text-[var(--dim)]">
                         删除
@@ -1357,7 +1376,7 @@ function DealCard(props: {
                       ? `「${deal.title}」已放弃，已领取不可选`
                       : `把「${deal.title}」标记为已领取`}
                   aria-pressed={deal.status === "claimed"}
-                  onClick={() => props.onSetStatus(deal.status === "claimed" ? "claimable" : "claimed")}
+                  onClick={() => props.onSetStatus(deal.id, deal.status === "claimed" ? "claimable" : "claimed")}
                   className={capsule}
                   style={capsuleStyle(deal.status === "claimed" ? "selected" : deal.status === "abandoned" ? "greyed" : "neutral")}>
                   {deal.status === "claimed" ? "已领取 ✓" : "已领取"}
@@ -1369,7 +1388,7 @@ function DealCard(props: {
                       ? `「${deal.title}」已领取，已放弃不可选`
                       : `把「${deal.title}」标记为已放弃`}
                   aria-pressed={deal.status === "abandoned"}
-                  onClick={() => props.onSetStatus(deal.status === "abandoned" ? "pending" : "abandoned")}
+                  onClick={() => props.onSetStatus(deal.id, deal.status === "abandoned" ? "pending" : "abandoned")}
                   className={capsule}
                   style={capsuleStyle(deal.status === "abandoned" ? "selected" : deal.status === "claimed" ? "greyed" : "neutral")}>
                   {deal.status === "abandoned" ? "已放弃 ✓" : "已放弃"}
@@ -1381,4 +1400,4 @@ function DealCard(props: {
       )}
     </li>
   );
-}
+});
