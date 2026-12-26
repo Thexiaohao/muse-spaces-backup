@@ -1,0 +1,79 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+}
+
+:root {
+  color-scheme: dark;
+  /* 深蓝黑三阶：底最深、卡片中阶、内嵌/主槽位高一阶，靠明度分层不靠粗边框 */
+  --bg: #060c16;
+  --surface: #0d1728;
+  --surface-alt: #14233c;
+  --surface-raised: #1a2e4e;
+  --text: #edf2f9;
+  --dim: #8fa1ba;
+  --border: #1e3050;
+  --border-soft: #16263f;
+  --accent: #e4572e;
+  --on-accent: #ffffff;
+  --blue: #4cc3ff;
+  --amber: #f5b544;
+  --green: #2fd6a3;
+  --radius: 20px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  body {
+    font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    /* Gemini 字号表：审稿标题 17 / 列表 15 / 正文 15 / 标签 11 / 提示 12 单行；封面锁 84px */
+    font-size: 15px;
+    background: var(--bg);
+    color: var(--text);
+  }
+  select option {
+    background: var(--surface);
+    color: var(--text);
+  }
+}
+
+.font-song {
+  font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif;
+}
+
+@keyframes tab-in-right {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes tab-in-left {
+  from { opacity: 0; transform: translateX(-18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.tab-in-right { animation: tab-in-right 180ms ease-out; }
+.tab-in-left { animation: tab-in-left 180ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-in-right, .tab-in-left { animation: none; }
+}

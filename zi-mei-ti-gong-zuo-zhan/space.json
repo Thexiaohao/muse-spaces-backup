@@ -1,0 +1,8 @@
+{
+  "description": "A self-media content workstation.",
+  "entry": "client/dist/index.html",
+  "name": "自媒体工作站",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "zi-mei-ti-gong-zuo-zhan"
+}

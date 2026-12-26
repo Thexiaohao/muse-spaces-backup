@@ -1,0 +1,104 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1798163973618,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798163973618,
+      "tag": "0002_articles_studio",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798164474714,
+      "tag": "0003_article_tone_origin",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798164975273,
+      "tag": "0004_article_tags_channel_qc_image_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798165774562,
+      "tag": "0005_true_publish_backfill_login_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798175972010,
+      "tag": "0006_pipeline_review_gemini_flow",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798181801269,
+      "tag": "0007_draft_first_server_flag",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798186230981,
+      "tag": "0008_review_undo_snapshot",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798190531641,
+      "tag": "0009_toutiao_logged_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798194680171,
+      "tag": "0010_topic_category_fullauto",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798195840213,
+      "tag": "0011_auto_publish_on_approve_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798195918119,
+      "tag": "0012_rewrite_pending_publish_event_wording",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798214024021,
+      "tag": "0013_fullauto_default_no_human_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798215068662,
+      "tag": "0014_main_task_publish_queue",
+      "breakpoints": true
+    }
+  ]
+}

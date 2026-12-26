@@ -1,0 +1,8 @@
+{
+  "description": "An article automation studio.",
+  "entry": "client/dist/index.html",
+  "name": "文章工作室",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "wen-zhang-gong-zuo-shi"
+}

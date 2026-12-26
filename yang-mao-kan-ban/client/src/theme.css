@@ -1,0 +1,248 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+}
+
+/* 黑白灰为主 + 一点羊毛金强调色；跟随系统深浅色。 */
+:root {
+  color-scheme: light dark;
+  --bg: #f2f2f7;
+  --surface: #ffffff;
+  --surface2: #e9e9ee;
+  --text: #1d1d1f;
+  --dim: #6e6e73;
+  --border: rgba(60, 60, 67, 0.12);
+  --accent: #9a6a12;
+  --on-accent: #ffffff;
+  --accent-tint: rgba(201, 148, 44, 0.14);
+  --primary-bg: #1d1d1f;
+  --primary-text: #ffffff;
+  --glass: rgba(255, 255, 255, 0.72);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.04);
+  --grade-s-bg: #d70015;
+  --grade-a-bg: #c9942c;
+  --grade-b-bg: #636366;
+  --pill-pending-bg: rgba(255, 159, 10, 0.16);
+  --pill-pending-text: #9a5b00;
+  --pill-claimable-bg: rgba(48, 209, 88, 0.16);
+  --pill-claimable-text: #14702e;
+  --pill-claimed-bg: rgba(10, 132, 255, 0.14);
+  --pill-claimed-text: #0057b8;
+  --pill-muted-bg: #e9e9ee;
+  --pill-muted-text: #6e6e73;
+  --pill-expired-bg: rgba(255, 69, 58, 0.14);
+  --pill-expired-text: #c81e12;
+  --urgent: #d70015;
+  --value: #0066cc;
+  --summary: #6e6e73;
+  /* 彩色胶囊：小面积低饱和，黑白底上点缀。 */
+  --tag-emerald: #047857;
+  --tag-amber: #b45309;
+  --tag-purple: #7c3aed;
+  --tag-orange: #c2410c;
+  --tag-red: #dc2626;
+  --tag-teal: #0f766e;
+  --tag-grey: #6e6e73;
+  --tag-gold: #a16207;
+  --tag-green: #15803d;
+  --tag-blue: #1d4ed8;
+  --cat-gpt: #0f766e;
+  --cat-gemini: #4f46e5;
+  --cat-claude: #c2571b;
+  --cat-student: #15803d;
+  --cat-dev: #7e22ce;
+  --cat-domestic: #b91c1c;
+  --cat-vps: #0e7490;
+  --cat-card: #be185d;
+  --cat-other: #a16207;
+  --cat-tech: #52657a;
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --radius: 24px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --surface2: #2c2c2e;
+    --text: #f5f5f7;
+    --dim: #98989f;
+    --border: rgba(84, 84, 88, 0.36);
+    --accent: #e6b34d;
+    --on-accent: #1d1d1f;
+    --accent-tint: rgba(230, 179, 77, 0.16);
+    --primary-bg: #f5f5f7;
+    --primary-text: #000000;
+    --glass: rgba(44, 44, 46, 0.72);
+    --card-shadow: none;
+    --grade-s-bg: #ff453a;
+    --grade-a-bg: #e6b34d;
+    --grade-b-bg: #636366;
+    --pill-pending-bg: rgba(255, 159, 10, 0.18);
+    --pill-pending-text: #ffb340;
+    --pill-claimable-bg: rgba(48, 209, 88, 0.18);
+    --pill-claimable-text: #30d158;
+    --pill-claimed-bg: rgba(10, 132, 255, 0.2);
+    --pill-claimed-text: #64b5ff;
+    --pill-muted-bg: #2c2c2e;
+    --pill-muted-text: #98989f;
+    --pill-expired-bg: rgba(255, 69, 58, 0.18);
+    --pill-expired-text: #ff6961;
+    --urgent: #ff6961;
+    --value: #4da3ff;
+    --summary: #c7c7cc;
+    --tag-emerald: #34d399;
+    --tag-amber: #fbbf24;
+    --tag-purple: #c4b5fd;
+    --tag-orange: #fb923c;
+    --tag-red: #f87171;
+    --tag-teal: #2dd4bf;
+    --tag-grey: #aeaeb2;
+    --tag-gold: #facc15;
+    --tag-green: #4ade80;
+    --tag-blue: #60a5fa;
+    --cat-gpt: #2dd4bf;
+    --cat-gemini: #a5b4fc;
+    --cat-claude: #fdba74;
+    --cat-student: #4ade80;
+    --cat-dev: #d8b4fe;
+    --cat-domestic: #fca5a5;
+    --cat-vps: #67e8f9;
+    --cat-card: #f9a8d4;
+    --cat-other: #fde047;
+    --cat-tech: #a8bdd1;
+  }
+}
+
+@layer base {
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    /* 长按不选字：整页不可选、不弹长按菜单，只有输入框能选能粘贴。 */
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  input, textarea, [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+  }
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+  /* 点按不闪灰块：去掉移动端 tap 高亮；键盘焦点保留描边。 */
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  /* 去掉文字选中高亮：长按不出白/灰选中框。 */
+  ::selection {
+    background: transparent;
+    color: inherit;
+  }
+}
+
+/* 卡片头、胶囊、按钮、分类面板不可选：连点/拖动不出文本选中块。
+   整页已在 body 设不可选，这里再兜一层。 */
+.no-select, .no-select * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 毛玻璃：只用在浮层（提醒、筛选面板），卡片保持实色保流畅。 */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  backdrop-filter: blur(20px) saturate(1.6);
+}
+
+/* 展开/收起：高度走 grid 行，内容只动 opacity/transform，低端机也不卡。 */
+.expand-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.3s var(--ease-spring);
+}
+.expand-wrap[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+.expand-inner {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.3s var(--ease-spring), transform 0.3s var(--ease-spring);
+}
+.expand-wrap[data-open="true"] .expand-inner {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.panel-in {
+  transform-origin: top center;
+  animation: panel-in 0.28s var(--ease-spring);
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.toast-in {
+  animation: toast-in 0.32s var(--ease-spring);
+}
+
+.pressable {
+  transition: transform 0.16s var(--ease-spring), background-color 0.16s ease,
+    color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+.pressable:active {
+  transform: scale(0.96);
+}
+
+/* 垃圾桶长按中：光圈慢慢长满，松手即消。 */
+.trash-pressing {
+  box-shadow: 0 0 0 2px var(--accent), 0 0 16px var(--accent-tint);
+  transition: box-shadow 0.55s linear, transform 0.16s var(--ease-spring);
+}
+/* 自动清理开启：常亮发光。 */
+.trash-on {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 14px var(--accent-tint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
