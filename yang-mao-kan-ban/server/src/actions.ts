@@ -1,5 +1,5 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { and, asc, desc, eq, inArray, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, ne, or } from "drizzle-orm";
 import * as schema from "./schema";
 import { CATEGORIES } from "./schema";
 
@@ -608,6 +608,14 @@ async function getAutoCleanup(ctx: Ctx): Promise<boolean> {
   return row?.value === "1";
 }
 
+/** 格局偏好存服务端 settings：空间 iframe 里 localStorage 存不住，
+ *  每次打开都变回单列，所以以服务端为准，localStorage 只作即时缓存。 */
+async function getLayoutColumns(ctx: Ctx): Promise<1 | 2> {
+  const [row] = await ctx.db<typeof schema>().select().from(schema.settings)
+    .where(eq(schema.settings.key, "layout_columns"));
+  return row?.value === "2" ? 2 : 1;
+}
+
 /** 清理：只删已过期、以及已过截止日还没领的条目。已领取/已放弃是终局
  *  台账，永不物理删除（默认「待处理」筛选不展示，切到对应筛选才看得到），
  *  这样语义拦截一直有据可查，不会删掉后换个标题就复活。 */
@@ -632,10 +640,11 @@ async function runCleanup(ctx: Ctx): Promise<number> {
 
 export const Actions = {
   listDeals: defineAction({
-    description: "列出全部羊毛情报，纯按录入时间倒序（最新在上），等级不参与排序；同时返回自动清理开关、查重库条数、每条的推荐反馈（less 减少推荐/more 多推荐，看板据此把 less 条目从待处理隐藏）和侧聊通知（打开中/已打开/失败，未关闭的）。",
+    description: "列出全部羊毛情报，纯按录入时间倒序（最新在上），等级不参与排序；同时返回自动清理开关、格局偏好（一列/两列）、查重库条数、每条的推荐反馈（less 减少推荐/more 多推荐，看板据此把 less 条目从待处理隐藏）和侧聊通知（打开中/已打开/失败，未关闭的）。",
     request: z.object({}),
     response: z.object({
       deals: z.array(dealShape), autoCleanup: z.boolean(), lastChecked: z.string().nullable(),
+      layoutColumns: z.union([z.literal(1), z.literal(2)]),
       seenCount: z.number(),
       feedbacks: z.array(z.object({
         dealId: z.number(), direction: z.enum(["less", "more"]),
@@ -674,8 +683,16 @@ export const Actions = {
         }
       }
       const titleById = new Map(rows.map((r) => [r.id, r.title]));
+      // 同一条目只挂最新一条横幅：研究/聊天共用同一个旁聊名，
+      // 历史重复请求（重复点击、两种类各一条）不再叠出两条同名通知。
+      const noticeDealIds = new Set<number>();
       const notices = requests
-        .filter((r) => !r.dismissed && now - r.createdAt.getTime() < 48 * 3_600_000)
+        .filter((r) => {
+          if (r.dismissed || now - r.createdAt.getTime() >= 48 * 3_600_000) return false;
+          if (noticeDealIds.has(r.dealId)) return false;
+          noticeDealIds.add(r.dealId);
+          return true;
+        })
         .slice(0, 6)
         .map((r) => ({
           id: r.id, dealId: r.dealId,
@@ -689,6 +706,7 @@ export const Actions = {
       }).from(schema.feedback);
       return {
         deals: rows.map(toDeal), autoCleanup: await getAutoCleanup(ctx), lastChecked: latest,
+        layoutColumns: await getLayoutColumns(ctx),
         seenCount: seen.length,
         feedbacks: feedbackRows,
         pendingRequests: requests
@@ -1032,6 +1050,19 @@ export const Actions = {
       return { autoCleanup: args.enabled, removed };
     },
   }),
+
+  setLayoutColumns: defineAction({
+    description: "记住看板格局（一列/两列）到服务端，下次打开按上次的选择恢复。",
+    request: z.object({ columns: z.union([z.literal(1), z.literal(2)]) }),
+    response: z.object({ layoutColumns: z.union([z.literal(1), z.literal(2)]) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await db.insert(schema.settings)
+        .values({ key: "layout_columns", value: String(args.columns) })
+        .onConflictDoUpdate({ target: schema.settings.key, set: { value: String(args.columns) } });
+      return { layoutColumns: args.columns };
+    },
+  }),
   setResearch: defineAction({
     description: "标记研究状态：未研究/已完成/已中断，可带研究结论；手动标记带锁。",
     request: z.object({
@@ -1050,40 +1081,70 @@ export const Actions = {
   }),
 
   requestSideChat: defineAction({
-    description: "点深入研究/聊天只发请求：写入旁聊请求队列并派任务去建「羊毛讨论·」旁聊，旁聊打开后必须在主界面（主聊天）通知用户侧聊已打开，看板顶部也会挂通知横幅；同条同类已有待处理请求时不重复派，卡死的旧请求自动判失败可重发。",
+    description: "点深入研究/聊天只发请求：写入旁聊请求队列并派任务去建「羊毛讨论·」旁聊，旁聊打开后必须在主界面（主聊天）通知用户侧聊已打开，看板顶部也会挂通知横幅；同一条目研究/聊天共用同一个旁聊，已有待处理请求时不重复派（不分种类），新请求顶掉同条目的旧横幅，卡死的旧请求自动判失败可重发。",
     request: z.object({
       dealId: z.number().int().positive(),
       kind: z.enum(["research", "chat"]),
     }),
     response: z.object({
       requestId: z.number(), already: z.boolean(), spawned: z.boolean(), chatName: z.string(),
+      state: z.enum(["pending", "failed"]),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const [deal] = await db.select().from(schema.deals).where(eq(schema.deals.id, args.dealId));
       if (!deal) throw new Error("这条已经不存在了");
       const chatName = `羊毛讨论·${deal.title.slice(0, 24)}`;
+      // 同一条目只许一条待处理请求，不分研究/聊天：两者建的是同一个旁聊，
+      // 各派一条就会叠出两条同名横幅、还可能建出两个同名侧聊。
       const [pending] = await db.select().from(schema.sideRequests).where(
         and(
           eq(schema.sideRequests.dealId, args.dealId),
-          eq(schema.sideRequests.kind, args.kind),
           eq(schema.sideRequests.status, "pending"),
         ),
       );
       if (pending) {
-        const staleMs = args.kind === "chat" ? 10 * 60_000 : 60 * 60_000;
+        const staleMs = pending.kind === "chat" ? 10 * 60_000 : 60 * 60_000;
         if (Date.now() - pending.createdAt.getTime() <= staleMs) {
-          return { requestId: pending.id, already: true, spawned: false, chatName };
+          return {
+            requestId: pending.id, already: true, spawned: false,
+            chatName: pending.chatName || chatName, state: "pending" as const,
+          };
         }
         await db.update(schema.sideRequests)
-          .set({ status: "failed", updatedAt: new Date() })
+          .set({ status: "failed", dismissed: true, updatedAt: new Date() })
           .where(eq(schema.sideRequests.id, pending.id));
       }
-      const [row] = await db.insert(schema.sideRequests)
-        .values({
-          dealId: args.dealId, dealTitle: deal.title, chatName,
-          kind: args.kind, status: "pending",
-        }).returning();
+      // 新请求顶掉同条目的旧横幅（已打开/已失败的都算），顶部永远只挂最新一条。
+      await db.update(schema.sideRequests)
+        .set({ dismissed: true, updatedAt: new Date() })
+        .where(and(
+          eq(schema.sideRequests.dealId, args.dealId),
+          eq(schema.sideRequests.dismissed, false),
+        ));
+      let row: typeof schema.sideRequests.$inferSelect | undefined;
+      try {
+        [row] = await db.insert(schema.sideRequests)
+          .values({
+            dealId: args.dealId, dealTitle: deal.title, chatName,
+            kind: args.kind, status: "pending",
+          }).returning();
+      } catch {
+        // 并发连点撞上「一条目一条 pending」唯一索引：当作已在打开中，不再派第二单。
+        const [raced] = await db.select().from(schema.sideRequests).where(
+          and(
+            eq(schema.sideRequests.dealId, args.dealId),
+            eq(schema.sideRequests.status, "pending"),
+          ),
+        );
+        if (raced) {
+          return {
+            requestId: raced.id, already: true, spawned: false,
+            chatName: raced.chatName || chatName, state: "pending" as const,
+          };
+        }
+        throw new Error("请求没发出去，请重试");
+      }
       if (!row) throw new Error("请求没发出去，请重试");
       const facts = [
         `标题：${deal.title}`,
@@ -1100,10 +1161,10 @@ export const Actions = {
         deal.researchConclusion && `已有研究结论：${deal.researchConclusion}`,
         deal.note && `备注：${deal.note}`,
       ].filter(Boolean).join("\n");
-      const notifyMain = `旁聊建好后，必须先在主界面（主聊天）通知用户一句：「侧聊已打开：${chatName}，去旁聊列表打开${args.kind === "research" ? "看研究" : "聊"}」，然后再调用 completeSideRequest 回写。用户明确要求点了聊天要在主界面通知侧聊已打开，这一步不能省，也不要只在旁聊里说话。`;
+      const notifyMain = `旁聊真建好、拿到它的 chat_id 后，必须先在主界面（主聊天）通知用户一句：「侧聊已打开：${chatName}，去旁聊列表打开${args.kind === "research" ? "看研究" : "聊"}」，然后再调用 completeSideRequest 回写，chatId 填那个旁聊的 chat_id。用户明确要求点了聊天要在主界面通知侧聊已打开，这一步不能省，也不要只在旁聊里说话。没建好、或拿不到 chat_id，就不许通知「已打开」，改调用 completeSideRequest 且 outcome="failed"。`;
       const message = args.kind === "research"
-        ? `用户在羊毛看板点了「深入研究」。请建一个名为「${chatName}」的旁聊（已有同名旁聊就复用），在旁聊里深入研究这条羊毛：核实说法真假、用户能不能领、门槛与截止、怎么操作、有什么坑，结论简洁直给发在旁聊里。只核查，不替用户注册、绑卡或付款，不索要个人信息。${notifyMain}completeSideRequest 的 requestId=${row.id}，conclusion 写一句话结论。\n\n条目信息：\n${facts}`
-        : `用户在羊毛看板点了「聊天」。请建一个名为「${chatName}」的旁聊（已有同名旁聊就复用），把下面条目信息作为上下文带进旁聊，先简短打个招呼并问用户想核查什么（能不能领/值不值得/怎么操作/有什么坑），等用户在旁聊里继续聊。只核查，不替用户注册、绑卡或付款，不索要个人信息。${notifyMain}completeSideRequest 的 requestId=${row.id}，conclusion 留空。\n\n条目信息：\n${facts}`;
+        ? `用户在羊毛看板点了「深入研究」。请建一个名为「${chatName}」的旁聊（先查旁聊列表，已有同名旁聊就复用、不要再建第二个同名的），在旁聊里深入研究这条羊毛：核实说法真假、用户能不能领、门槛与截止、怎么操作、有什么坑，结论简洁直给发在旁聊里。只核查，不替用户注册、绑卡或付款，不索要个人信息。${notifyMain}completeSideRequest 的 requestId=${row.id}，conclusion 写一句话结论。\n\n条目信息：\n${facts}`
+        : `用户在羊毛看板点了「聊天」。请建一个名为「${chatName}」的旁聊（先查旁聊列表，已有同名旁聊就复用、不要再建第二个同名的），把下面条目信息作为上下文带进旁聊，先简短打个招呼并问用户想核查什么（能不能领/值不值得/怎么操作/有什么坑），等用户在旁聊里继续聊。只核查，不替用户注册、绑卡或付款，不索要个人信息。${notifyMain}completeSideRequest 的 requestId=${row.id}，conclusion 留空。\n\n条目信息：\n${facts}`;
       let spawned = false;
       try {
         const res = await ctx.agent.spawnTask(message, {
@@ -1120,43 +1181,99 @@ export const Actions = {
           .where(eq(schema.sideRequests.id, row.id));
       }
       ctx.invalidateQueries();
-      return { requestId: row.id, already: false, spawned, chatName };
+      return {
+        requestId: row.id, already: false, spawned, chatName,
+        state: spawned ? "pending" as const : "failed" as const,
+      };
     },
   }),
 
   completeSideRequest: defineAction({
-    description: "旁聊建好/研究完成后回写：把请求标为已完成；深入研究带一句话结论时同步更新条目的研究状态与结论。",
+    description: "旁聊建好/研究完成后回写：outcome=done 必须带 chatId（真建好的旁聊 id），没带不标完成、横幅不会假报「已打开」；旁聊没建成就 outcome=failed。深入研究带一句话结论时同步更新条目的研究状态与结论。重复回写幂等：已完成的再回写不会把用户关掉的横幅复活，已被更新请求顶掉的旧请求回写会被拒绝。",
     request: z.object({
       requestId: z.number().int().positive(),
       conclusion: z.string().trim().max(500).default(""),
+      chatId: z.string().trim().max(100).default(""),
+      outcome: z.enum(["done", "failed"]).default("done"),
     }),
-    response: z.object({ ok: z.boolean() }),
+    response: z.object({
+      ok: z.boolean(),
+      status: z.enum(["pending", "done", "failed", "not_found"]),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const [req] = await db.select().from(schema.sideRequests)
         .where(eq(schema.sideRequests.id, args.requestId));
-      if (!req) return { ok: false };
+      if (!req) return { ok: false, status: "not_found" as const };
+      // 已完成：重复回写只补 chatId，绝不把 dismissed 翻回去复活横幅。
+      if (req.status === "done") {
+        if (args.chatId && !req.chatId) {
+          await db.update(schema.sideRequests)
+            .set({ chatId: args.chatId, updatedAt: new Date() })
+            .where(eq(schema.sideRequests.id, req.id));
+        }
+        return { ok: true, status: "done" as const };
+      }
+      // 已被更新的请求顶掉（用户重点了）：旧任务迟到回写不许再挂一条横幅。
+      const [newer] = await db.select({ id: schema.sideRequests.id }).from(schema.sideRequests)
+        .where(and(
+          eq(schema.sideRequests.dealId, req.dealId),
+          gt(schema.sideRequests.id, req.id),
+        ));
+      if (newer) {
+        if (req.status === "pending") {
+          await db.update(schema.sideRequests)
+            .set({ status: "failed", dismissed: true, updatedAt: new Date() })
+            .where(eq(schema.sideRequests.id, req.id));
+          ctx.invalidateQueries();
+        }
+        return { ok: false, status: "failed" as const };
+      }
+      if (args.outcome === "failed") {
+        if (req.status === "pending") {
+          await db.update(schema.sideRequests)
+            .set({ status: "failed", dismissed: false, updatedAt: new Date() })
+            .where(eq(schema.sideRequests.id, req.id));
+          ctx.invalidateQueries();
+        }
+        return { ok: true, status: "failed" as const };
+      }
+      // done 必须证明旁聊真存在：没有 chatId 不标完成，横幅留在「打开中」
+      // 直到超时判失败，也好过报一个旁聊列表里找不到的「已打开」。
+      if (!args.chatId) return { ok: false, status: req.status };
       await db.update(schema.sideRequests)
-        .set({ status: "done", dismissed: false, updatedAt: new Date() })
-        .where(eq(schema.sideRequests.id, args.requestId));
+        .set({ status: "done", chatId: args.chatId, dismissed: false, updatedAt: new Date() })
+        .where(eq(schema.sideRequests.id, req.id));
+      // 同条目其它未关横幅一并关掉，顶部只留这一条。
+      await db.update(schema.sideRequests)
+        .set({ dismissed: true, updatedAt: new Date() })
+        .where(and(
+          eq(schema.sideRequests.dealId, req.dealId),
+          ne(schema.sideRequests.id, req.id),
+          eq(schema.sideRequests.dismissed, false),
+        ));
       if (req.kind === "research" && args.conclusion) {
         await db.update(schema.deals)
           .set({ researchStatus: "done", researchConclusion: args.conclusion, updatedAt: new Date() })
           .where(eq(schema.deals.id, req.dealId));
       }
       ctx.invalidateQueries();
-      return { ok: true };
+      return { ok: true, status: "done" as const };
     },
   }),
 
   dismissSideNotice: defineAction({
-    description: "关闭看板顶部的侧聊通知横幅（用户点了「知道了」）。",
+    description: "关闭看板顶部的侧聊通知横幅（用户点了「知道了」）；同条目的历史重复横幅一并关闭，不用一条条点。",
     request: z.object({ id: z.number().int().positive() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      await ctx.db<typeof schema>().update(schema.sideRequests)
-        .set({ dismissed: true, updatedAt: new Date() })
+      const db = ctx.db<typeof schema>();
+      const [req] = await db.select().from(schema.sideRequests)
         .where(eq(schema.sideRequests.id, args.id));
+      if (!req) return { ok: false };
+      await db.update(schema.sideRequests)
+        .set({ dismissed: true, updatedAt: new Date() })
+        .where(eq(schema.sideRequests.dealId, req.dealId));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1292,7 +1409,7 @@ export const Actions = {
   }),
 
   listSideRequests: defineAction({
-    description: "列出待处理的深入研究/聊天请求队列（旁聊未建或研究未完成），供巡查拾取；拾取后建旁聊、主界面通知用户侧聊已打开、再 completeSideRequest 回写。条目已删或卡死的请求自动判失败，不再列出。",
+    description: "列出待处理的深入研究/聊天请求队列（旁聊未建或研究未完成），供巡查拾取；拾取后先查旁聊列表、已有同名「羊毛讨论·」旁聊就复用不要重建，建好拿到 chat_id 后主界面通知用户侧聊已打开、再 completeSideRequest 回写并带 chatId（没建好就 outcome=failed，不要假报已打开）。条目已删或卡死的请求自动判失败，不再列出。",
     request: z.object({}),
     response: z.object({
       requests: z.array(z.object({

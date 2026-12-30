@@ -413,6 +413,34 @@ export function App() {
   const [openPanel, setOpenPanel] = useState<"category" | "grade" | "sort" | null>(null);
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  // 格局：一列（默认）/ 两列。偏好以服务端 settings 为准（空间 iframe 里
+  // localStorage 存不住，每次打开变回单列），localStorage 只作即时缓存：
+  // 先按缓存画，服务端值回来再对齐（见下方同步 effect）；切换时写服务端。
+  // 窄屏（<640px）即使选了两列也自动一列：两列时卡内标题会被左右胶囊挤没，
+  // 偏好不丢，窗口变宽自动恢复两列。
+  const [columns, setColumns] = useState<1 | 2>(() => {
+    try {
+      return window.localStorage.getItem("yangmao-layout-columns") === "2" ? 2 : 1;
+    } catch {
+      return 1;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("yangmao-layout-columns", String(columns));
+    } catch { /* 缓存存不了不影响服务端记忆 */ }
+  }, [columns]);
+  // 两列只在宽屏真正分列；窄屏保持单列原顺序。
+  const [wideScreen, setWideScreen] = useState(
+    () => window.matchMedia("(min-width: 640px)").matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 640px)");
+    const onChange = () => setWideScreen(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const twoCol = columns === 2 && wideScreen;
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [formError, setFormError] = useState("");
@@ -430,9 +458,19 @@ export function App() {
     () => new Map((dealsQuery.data?.feedbacks ?? []).map((f) => [f.dealId, f.direction])),
     [dealsQuery.data],
   );
-  const sideNotices = dealsQuery.data?.sideNotices ?? [];
+  // 同一条目只显示最新一条横幅（服务端已合并，这里再兜一层防历史重复）。
+  const sideNotices = useMemo(() => {
+    const seen = new Set<number>();
+    return (dealsQuery.data?.sideNotices ?? []).filter((n) => {
+      if (seen.has(n.dealId)) return false;
+      seen.add(n.dealId);
+      return true;
+    });
+  }, [dealsQuery.data]);
+  // 研究/聊天共用同一个旁聊：任一已打开，两个按钮都算「侧聊已开」。
   const doneSet = useMemo(
-    () => new Set(sideNotices.filter((n) => n.status === "done").map((n) => `${n.dealId}:${n.kind}`)),
+    () => new Set(sideNotices.filter((n) => n.status === "done")
+      .flatMap((n) => [`${n.dealId}:research`, `${n.dealId}:chat`])),
     [sideNotices],
   );
 
@@ -479,7 +517,7 @@ export function App() {
   const requestSide = useMutation({
     mutationFn: (a: { dealId: number; kind: "research" | "chat" }) => api.requestSideChat(a),
     onSuccess: (r) => {
-      if (!r.spawned && !r.already) {
+      if (r.state === "failed") {
         showToast("侧聊没发出去，再点一次", 4000);
       } else if (r.already) {
         showToast(`侧聊「${r.chatName}」打开中，好了主界面会通知你`, 4000);
@@ -501,6 +539,43 @@ export function App() {
     mutationFn: (id: number) => api.dismissSideNotice({ id }),
     onError: fail, onSettled: invalidate,
   });
+
+  // 格局记忆：首次拿到服务端值时对齐（本次已手动切过就不覆盖）；
+  // 切换立即生效并写服务端，写失败回滚并提示，不假装记住。
+  const layoutTouched = useRef(false);
+  const layoutSynced = useRef(false);
+  useEffect(() => {
+    if (!dealsQuery.data || layoutSynced.current) return;
+    layoutSynced.current = true;
+    if (!layoutTouched.current) setColumns(dealsQuery.data.layoutColumns);
+  }, [dealsQuery.data]);
+  function toggleColumns() {
+    const next: 1 | 2 = columns === 2 ? 1 : 2;
+    layoutTouched.current = true;
+    // 切换后总高度变了，按滚动比例恢复位置，尽量停在原来那批卡附近。
+    const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]")
+      ?? (document.scrollingElement as HTMLElement | null);
+    const range = scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
+    const ratio = scroller && range > 0 ? scroller.scrollTop / range : 0;
+    setColumns(next);
+    if (scroller && ratio > 0) {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const nextRange = scroller.scrollHeight - scroller.clientHeight;
+        if (nextRange > 0) scroller.scrollTop = ratio * nextRange;
+      }));
+    }
+    api.setLayoutColumns({ columns: next })
+      .then(() => {
+        queryClient.setQueryData<ApiResponse<typeof api, "listDeals">>(
+          ["deals"],
+          (old) => (old ? { ...old, layoutColumns: next } : old),
+        );
+      })
+      .catch(() => {
+        setColumns(columns);
+        showToast("格局没存住，再点一次", 3000);
+      });
+  }
 
   const autoRan = useRef(false);
   useEffect(() => {
@@ -670,6 +745,42 @@ export function App() {
       active ? "bg-[var(--accent-tint)] font-semibold text-[var(--accent)]" : "text-[var(--text)]"
     }`;
 
+  const renderCard = (deal: Deal, layout: "stacked" | "face" = "stacked") => (
+    <DealCard
+      key={deal.id}
+      deal={deal}
+      layout={layout}
+      open={expanded.has(deal.id)}
+      onToggle={toggleExpand}
+      researchPending={pendingSet.has(`${deal.id}:research`)}
+      chatPending={pendingSet.has(`${deal.id}:chat`)}
+      researchDone={doneSet.has(`${deal.id}:research`)}
+      chatDone={doneSet.has(`${deal.id}:chat`)}
+      onRequest={cardRequest}
+      onSetStatus={cardSetStatus}
+      onCopy={copyLink}
+      feedback={feedbackMap.get(deal.id) ?? null}
+      onFeedback={cardFeedback}
+    />
+  );
+  const renderDetail = (deal: Deal, side: "left" | "right") => (
+    <DealDetailCell
+      key={`detail-${deal.id}`}
+      deal={deal}
+      side={side}
+      onToggle={toggleExpand}
+      researchPending={pendingSet.has(`${deal.id}:research`)}
+      chatPending={pendingSet.has(`${deal.id}:chat`)}
+      researchDone={doneSet.has(`${deal.id}:research`)}
+      chatDone={doneSet.has(`${deal.id}:chat`)}
+      onRequest={cardRequest}
+      onSetStatus={cardSetStatus}
+      onCopy={copyLink}
+      feedback={feedbackMap.get(deal.id) ?? null}
+      onFeedback={cardFeedback}
+    />
+  );
+
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
       onContextMenu={(e) => {
@@ -677,7 +788,7 @@ export function App() {
         if (!(e.target as HTMLElement).closest("input,textarea")) e.preventDefault();
       }}>
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      <main className="mx-auto w-full max-w-3xl px-4 pt-5 pb-36">
+      <main className={`mx-auto w-full px-4 pt-5 pb-36 ${columns === 2 ? "max-w-5xl" : "max-w-3xl"}`}>
         <header className="no-select flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <h1 className="text-[22px] leading-7 font-bold tracking-tight">羊毛看板</h1>
@@ -685,6 +796,31 @@ export function App() {
               待处理 {statusCount("todo")} 条 · {claimableCount} 条可领 · 核查 {stamp(dealsQuery.data?.lastChecked ?? null)}
             </p>
           </div>
+          <button
+            type="button"
+            aria-label={columns === 2 ? "切换为一列格局" : "切换为两列格局"}
+            title={columns === 2 ? "切换为一列格局" : "切换为两列格局"}
+            aria-pressed={columns === 2}
+            onClick={toggleColumns}
+            className={iconBtn}
+          >
+            {/* 图标画当前格局：一列=两条宽块，两列=四宫格。 */}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              {columns === 2 ? (
+                <>
+                  <rect x="4" y="4" width="7" height="7" rx="2" stroke="currentColor" strokeWidth="1.8" />
+                  <rect x="13" y="4" width="7" height="7" rx="2" stroke="currentColor" strokeWidth="1.8" />
+                  <rect x="4" y="13" width="7" height="7" rx="2" stroke="currentColor" strokeWidth="1.8" />
+                  <rect x="13" y="13" width="7" height="7" rx="2" stroke="currentColor" strokeWidth="1.8" />
+                </>
+              ) : (
+                <>
+                  <rect x="4" y="4" width="16" height="7" rx="2" stroke="currentColor" strokeWidth="1.8" />
+                  <rect x="4" y="13" width="16" height="7" rx="2" stroke="currentColor" strokeWidth="1.8" />
+                </>
+              )}
+            </svg>
+          </button>
           <button
             type="button"
             aria-label={allExpanded ? "全部收起" : "全部展开"}
@@ -1061,25 +1197,29 @@ export function App() {
                   {group.label} · {group.items.length} 条
                 </h2>
               )}
-              <ul className="space-y-3">
-                {group.items.map((deal) => (
-                  <DealCard
-                    key={deal.id}
-                    deal={deal}
-                    open={expanded.has(deal.id)}
-                    onToggle={toggleExpand}
-                    researchPending={pendingSet.has(`${deal.id}:research`)}
-                    chatPending={pendingSet.has(`${deal.id}:chat`)}
-                    researchDone={doneSet.has(`${deal.id}:research`)}
-                    chatDone={doneSet.has(`${deal.id}:chat`)}
-                    onRequest={cardRequest}
-                    onSetStatus={cardSetStatus}
-                    onCopy={copyLink}
-                    feedback={feedbackMap.get(deal.id) ?? null}
-                    onFeedback={cardFeedback}
-                  />
-                ))}
-              </ul>
+              {twoCol ? (
+                /* 两列同行展开：没展开的卡两两一行；点开一张，卡面留在原列，
+                   展开内容占同一行另一边（左卡面左详右，右卡详左面右），
+                   同行原本另一张顺延到下一行，不丢失、不留空档。收起恢复原样。 */
+                <div className="flex flex-col gap-3">
+                  {buildTwoColRows(group.items, expanded).map((row, ri) => (
+                    <div key={ri} className="flex items-start gap-3">
+                      {row.map((cell, ci) => (
+                        <div key={`${cell.kind}-${cell.deal.id}`} className="min-w-0 flex-1">
+                          {cell.kind === "face"
+                            ? renderCard(cell.deal, "face")
+                            : renderDetail(cell.deal, ci === 0 ? "left" : "right")}
+                        </div>
+                      ))}
+                      {row.length === 1 && <div className="min-w-0 flex-1" aria-hidden="true" />}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {group.items.map((deal) => renderCard(deal))}
+                </div>
+              )}
             </div>
           ))}
         </section>
@@ -1097,6 +1237,32 @@ export function App() {
   );
 }
 
+type TwoColCell = { kind: "face" | "detail"; deal: Deal };
+/**
+ * 两列行式排版：顺序流式配行。没展开的卡两两一行；展开的卡独占一行，
+ * 卡面留在它原本所在列、详情占另一边——它前面若有一张待配对的同行卡
+ * （即它原本在右列），详情在左、卡面在右，那张同行卡顺延到下一行配对；
+ * 它原本在左列则卡面在左、详情在右。全部展开时每行都是面左详右。
+ */
+function buildTwoColRows(items: Deal[], expanded: Set<number>): TwoColCell[][] {
+  const rows: TwoColCell[][] = [];
+  let pending: Deal | null = null;
+  for (const deal of items) {
+    if (expanded.has(deal.id)) {
+      rows.push(pending
+        ? [{ kind: "detail", deal }, { kind: "face", deal }]
+        : [{ kind: "face", deal }, { kind: "detail", deal }]);
+    } else if (pending) {
+      rows.push([{ kind: "face", deal: pending }, { kind: "face", deal }]);
+      pending = null;
+    } else {
+      pending = deal;
+    }
+  }
+  if (pending) rows.push([{ kind: "face", deal: pending }]);
+  return rows;
+}
+
 /** 点赞/点踩线条图标（与现有图标同风格的 inline SVG）：点踩是点赞上下翻转，
  *  选中时填充。只用图标不用文字，说明走 aria-label/title。 */
 function ThumbIcon({ down = false, filled = false }: { down?: boolean; filled?: boolean }) {
@@ -1112,6 +1278,8 @@ function ThumbIcon({ down = false, filled = false }: { down?: boolean; filled?: 
 
 const DealCard = memo(function DealCard(props: {
   deal: Deal;
+  /** stacked：一列，详情在卡面下方展开；face：两列，只渲染卡面，详情同行另一边。 */
+  layout: "stacked" | "face";
   open: boolean;
   onToggle: (id: number) => void;
   researchPending: boolean;
@@ -1139,51 +1307,8 @@ const DealCard = memo(function DealCard(props: {
     return () => clearTimeout(t);
   }, [open]);
 
-  // 复制后按钮短暂变「已复制 ✓」。
-  const [copied, setCopied] = useState(false);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
-
-  // 研究/聊天防连点：点击后短暂锁定防重复派单；服务端待处理期间持续锁定，
-  // 旁聊完成/请求失败后解锁，可以再次研究。
-  const [justClicked, setJustClicked] = useState<Set<string>>(new Set());
-  const clickTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  useEffect(() => () => { clickTimers.current.forEach(clearTimeout); }, []);
-  function requestOnce(kind: "research" | "chat") {
-    if (justClicked.has(kind)) return;
-    if (kind === "research" ? props.researchPending : props.chatPending) return;
-    setJustClicked((prev) => new Set(prev).add(kind));
-    clickTimers.current.push(setTimeout(() => {
-      setJustClicked((prev) => {
-        const next = new Set(prev);
-        next.delete(kind);
-        return next;
-      });
-    }, 3000));
-    props.onRequest(deal.id, kind);
-  }
-  const researchLocked = props.researchPending || justClicked.has("research");
-  const chatLocked = props.chatPending || justClicked.has("chat");
-
-  const jumpUrl = deal.link || deal.officialLink;
-  const jump = jumpLabel(deal);
   const urgent = isUrgent(deal.deadline)
     && (deal.status === "pending" || deal.status === "claimable");
-  // 展开区文本清洗只在展开时算，收起的卡片不白跑正则。
-  const limited = rendered && /名额有限|限量|先到先得|额满|抢完/.test(
-    `${deal.threshold} ${deal.note} ${deal.summary}`,
-  );
-  const thresholdItems = rendered
-    ? deal.threshold.split(/[；;\n]/).map((s) => cleanNote(s)).filter(Boolean)
-    : [];
-  const body = rendered ? cleanNote(deal.body) : "";
-  const commentItems = rendered
-    ? deal.comments.split(/\n+/).map((line) => cleanNote(line.replace(/^[•·\-—]\s*/, ""))).filter(Boolean)
-    : [];
-  const note = rendered ? cleanNote(deal.note) : "";
-  const conclusion = rendered ? cleanNote(deal.researchConclusion) : "";
-  const risky = rendered && /风险|清算|封号|封禁|注意|坑|不确定|未核|过不了|退款|失效/.test(note);
-  const sectionLabel = "text-[11px] font-semibold text-[var(--dim)]";
 
   // 点卡片空白处展开/收起；点按钮、链接不触发。
   function cardClick(e: ReactMouseEvent) {
@@ -1192,11 +1317,16 @@ const DealCard = memo(function DealCard(props: {
   }
 
   return (
-    <li onClick={cardClick}
-      className={`deal-card cursor-pointer rounded-[24px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 ${
+    <article onClick={cardClick}
+      className={`deal-card min-w-0 cursor-pointer rounded-[24px] border bg-[var(--surface)] px-4 py-3.5 ${
         deal.status === "abandoned" || deal.status === "expired" ? "opacity-60" : ""
       }`}
-      style={{ boxShadow: "var(--card-shadow)" }}>
+      style={{
+        boxShadow: "var(--card-shadow)",
+        borderColor: props.layout === "face" && open
+          ? "color-mix(in srgb, var(--accent) 45%, transparent)"
+          : "var(--border)",
+      }}>
       {/* 卡片头：不可选，连点拖动不出灰块 */}
       <div className="no-select flex items-start gap-2.5">
         <div className="flex w-[48px] shrink-0 flex-col items-stretch gap-1">
@@ -1276,12 +1406,88 @@ const DealCard = memo(function DealCard(props: {
         </span>
       </div>
 
-      {rendered && (
+      {props.layout === "stacked" && rendered && (
         <div className="expand-wrap" data-open={animOpen}>
           <div className="expand-inner">
-            {/* 展开只放卡面没有的：压缩正文 → 说明 → 门槛 → 备注 → 评论区（单独画区，不接在正文后面）。
-                等级/状态/分类/研究/价值/截止卡面已有，不再重复。 */}
-            <div className="mt-3 border-t border-[var(--border)] pt-3">
+            {/* 展开只放卡面没有的：压缩正文 → 说明 → 门槛 → 备注 → 评论区。
+                一列在卡面下方；两列详情同行另一边（DealDetailCell），卡面不带。 */}
+            <DealDetail
+              deal={deal}
+              standalone={false}
+              researchPending={props.researchPending}
+              chatPending={props.chatPending}
+              researchDone={props.researchDone}
+              chatDone={props.chatDone}
+              onRequest={props.onRequest}
+              onSetStatus={props.onSetStatus}
+              onCopy={props.onCopy}
+              feedback={props.feedback}
+              onFeedback={props.onFeedback}
+            />
+          </div>
+        </div>
+      )}
+    </article>
+  );
+});
+
+type DetailProps = {
+  deal: Deal;
+  researchPending: boolean;
+  chatPending: boolean;
+  researchDone: boolean;
+  chatDone: boolean;
+  onRequest: (dealId: number, kind: "research" | "chat") => void;
+  onSetStatus: (id: number, status: Status) => void;
+  onCopy: (url: string) => Promise<boolean>;
+  feedback: Feedback | null;
+  onFeedback: (dealId: number, direction: Feedback) => void;
+};
+
+/**
+ * 展开内容本体：一列时在卡面下方（standalone=false，自带分隔线），
+ * 两列时独立成半宽面板与卡面同行并排（standalone=true）。
+ * 内容顺序定版不变：正文 → 说明 → 门槛 → 备注 → 评论区 → 点赞点踩 → 六胶囊三排两列。
+ */
+const DealDetail = memo(function DealDetail(props: DetailProps & { standalone: boolean }) {
+  const { deal } = props;
+  // 复制后按钮短暂变「已复制 ✓」。
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
+
+  // 研究/聊天防连点：两者共用同一个旁聊，任一在打开中就两个一起锁，
+  // 不再研究、聊天各派一单叠出两条同名横幅；完成/失败后解锁，可以再次研究。
+  const [justClicked, setJustClicked] = useState(false);
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (clickTimer.current) clearTimeout(clickTimer.current); }, []);
+  const anyPending = props.researchPending || props.chatPending;
+  function requestOnce(kind: "research" | "chat") {
+    if (justClicked || anyPending) return;
+    setJustClicked(true);
+    clickTimer.current = setTimeout(() => setJustClicked(false), 3000);
+    props.onRequest(deal.id, kind);
+  }
+  const researchLocked = anyPending || justClicked;
+  const chatLocked = anyPending || justClicked;
+
+  const jumpUrl = deal.link || deal.officialLink;
+  const jump = jumpLabel(deal);
+  // 本组件只在展开时挂载，文本清洗直接算，收起的卡片不白跑正则。
+  const limited = /名额有限|限量|先到先得|额满|抢完/.test(
+    `${deal.threshold} ${deal.note} ${deal.summary}`,
+  );
+  const thresholdItems = deal.threshold.split(/[；;\n]/).map((s) => cleanNote(s)).filter(Boolean);
+  const body = cleanNote(deal.body);
+  const commentItems = deal.comments.split(/\n+/)
+    .map((line) => cleanNote(line.replace(/^[•·\-—]\s*/, ""))).filter(Boolean);
+  const note = cleanNote(deal.note);
+  const conclusion = cleanNote(deal.researchConclusion);
+  const risky = /风险|清算|封号|封禁|注意|坑|不确定|未核|过不了|退款|失效/.test(note);
+  const sectionLabel = "text-[11px] font-semibold text-[var(--dim)]";
+
+  return (
+    <div className={props.standalone ? "" : "mt-3 border-t border-[var(--border)] pt-3"}>
               {limited && (
                 <div className="no-select flex flex-wrap gap-1.5">
                   <Tag color="--tag-orange">名额有限</Tag>
@@ -1438,20 +1644,20 @@ const DealCard = memo(function DealCard(props: {
                   {copied ? "已复制 ✓" : "复制链接"}
                 </button>
                 <button type="button" disabled={researchLocked}
-                  aria-label={props.researchPending
+                  aria-label={anyPending
                     ? `「${deal.title}」侧聊打开中`
                     : `深入研究「${deal.title}」，打开侧聊研究`}
                   onClick={() => requestOnce("research")}
                   className={capsule} style={capsuleStyle(researchLocked ? "active" : "emphasis")}>
-                  {props.researchPending ? "打开中…" : props.researchDone ? "侧聊已开·再研究" : "深入研究"}
+                  {anyPending ? "打开中…" : props.researchDone ? "侧聊已开·再研究" : "深入研究"}
                 </button>
                 <button type="button" disabled={chatLocked}
-                  aria-label={props.chatPending
+                  aria-label={anyPending
                     ? `「${deal.title}」侧聊打开中`
                     : `聊聊「${deal.title}」，打开侧聊`}
                   onClick={() => requestOnce("chat")}
                   className={capsule} style={capsuleStyle(chatLocked ? "active" : "emphasis")}>
-                  {props.chatPending ? "打开中…" : props.chatDone ? "侧聊已开" : "聊天"}
+                  {anyPending ? "打开中…" : props.chatDone ? "侧聊已开" : "聊天"}
                 </button>
                 <button type="button" disabled={deal.status === "abandoned"}
                   aria-label={deal.status === "claimed"
@@ -1478,10 +1684,32 @@ const DealCard = memo(function DealCard(props: {
                   {deal.status === "abandoned" ? "已放弃 ✓" : "已放弃"}
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </li>
+    </div>
+  );
+});
+
+/** 两列同行展开的详情面板：半宽卡片，与卡面同行左右并排，描边同色成对。
+ *  点空白处收起（按钮/链接不触发），与点卡面收起一致。 */
+const DealDetailCell = memo(function DealDetailCell(
+  props: DetailProps & { side: "left" | "right"; onToggle: (id: number) => void },
+) {
+  const { side, onToggle, ...detail } = props;
+  const { deal } = detail;
+  function cellClick(e: ReactMouseEvent) {
+    if ((e.target as HTMLElement).closest("button,a,input,select,textarea,label")) return;
+    onToggle(deal.id);
+  }
+  return (
+    <article onClick={cellClick}
+      aria-label={`「${deal.title}」的展开内容`}
+      className={`min-w-0 cursor-pointer rounded-[24px] border bg-[var(--surface)] px-4 py-3.5 ${
+        side === "right" ? "detail-in-right" : "detail-in-left"
+      } ${deal.status === "abandoned" || deal.status === "expired" ? "opacity-60" : ""}`}
+      style={{
+        boxShadow: "var(--card-shadow)",
+        borderColor: "color-mix(in srgb, var(--accent) 45%, transparent)",
+      }}>
+      <DealDetail {...detail} standalone />
+    </article>
   );
 });

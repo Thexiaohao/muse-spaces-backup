@@ -261,3 +261,15 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 两列同行展开：详情面板从卡面那侧滑入（面左详右时详情自左滑入，反之自右）。 */
+@keyframes detail-in-right {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes detail-in-left {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.detail-in-right { animation: detail-in-right 0.3s var(--ease-spring); }
+.detail-in-left { animation: detail-in-left 0.3s var(--ease-spring); }

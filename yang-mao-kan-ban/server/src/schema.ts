@@ -47,12 +47,15 @@ export const dealMessages = sqliteTable("deal_messages", {
 });
 
 /** 深入研究/聊天请求队列：看板只发请求，研究与聊天在旁聊里进行。
- *  dealTitle/chatName 存快照，条目删了通知也能说清是哪条；dismissed 是看板横幅的关闭标记。 */
+ *  dealTitle/chatName 存快照，条目删了通知也能说清是哪条；dismissed 是看板横幅的关闭标记。
+ *  同一条目研究/聊天共用同一个旁聊名，故同一时刻至多一条 pending（0011 部分唯一索引），
+ *  横幅也只保留最新一条；chatId 是旁聊真建好后回写的侧聊 id，没它不许标 done。 */
 export const sideRequests = sqliteTable("side_requests", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   dealId: integer("deal_id").notNull(),
   dealTitle: text("deal_title").notNull().default(""),
   chatName: text("chat_name").notNull().default(""),
+  chatId: text("chat_id").notNull().default(""),
   kind: text("kind", { enum: ["research", "chat"] }).notNull().default("research"),
   status: text("status", { enum: ["pending", "done", "failed"] }).notNull().default("pending"),
   dismissed: integer("dismissed", { mode: "boolean" }).notNull().default(false),
